@@ -273,6 +273,81 @@ describe('code.js テストスイート（ワークフロー一本化・4フォ�
     expect(mockSheet.appendRow).not.toHaveBeenCalled();
     expect(mockGmailThreads[0].addLabel).toHaveBeenCalled();
     expect(mockGmailThreads[0].removeLabel).toHaveBeenCalled();
+    // 「01.受付」フォルダのみ取得し、他の3フォルダへの不要なDrive API呼び出しを行わないこと
+    expect(global.DriveApp.getFolderById).toHaveBeenCalledTimes(1);
+    expect(global.DriveApp.getFolderById).toHaveBeenCalledWith('inbox-folder-id');
+  });
+
+  test('importGmailReceipts() - 処理対象スレッドが0件の場合、Drive APIを呼ばずに早期終了すること', () => {
+    const emptyLabel = { getThreads: jest.fn().mockReturnValue([]) };
+    const origGetUserLabelByName = global.GmailApp.getUserLabelByName;
+    global.GmailApp.getUserLabelByName = jest.fn().mockReturnValue(emptyLabel);
+
+    try {
+      importGmailReceipts();
+
+      expect(global.DriveApp.getFolderById).not.toHaveBeenCalled();
+      expect(mockInboxFolder.createFile).not.toHaveBeenCalled();
+      expect(global.Logger.log).toHaveBeenCalledWith(expect.stringContaining('処理対象メールがないため終了します'));
+    } finally {
+      global.GmailApp.getUserLabelByName = origGetUserLabelByName;
+    }
+  });
+
+  test('importGmailReceipts() - 本文PDF化中にエラーが発生しても一時ドキュメントが確実にゴミ箱移動されること', () => {
+    const bodyOnlyMsg = {
+      getSubject: jest.fn().mockReturnValue('本文領収書'),
+      getDate: jest.fn().mockReturnValue(new Date('2026-12-06T03:16:00Z')),
+      getAttachments: jest.fn().mockReturnValue([]),
+      getBody: jest.fn().mockReturnValue('<html><body>領収書</body></html>')
+    };
+    const bodyOnlyThread = {
+      getMessages: jest.fn().mockReturnValue([bodyOnlyMsg]),
+      addLabel: jest.fn(),
+      removeLabel: jest.fn()
+    };
+    const mockTempDocFile = {
+      getAs: jest.fn().mockImplementation(() => {
+        throw new Error('PDF変換サーバーエラー');
+      }),
+      setTrashed: jest.fn()
+    };
+
+    const origGetUserLabelByName = global.GmailApp.getUserLabelByName;
+    const origGetFileById = global.DriveApp.getFileById;
+    global.GmailApp.getUserLabelByName = jest.fn().mockReturnValue({
+      getThreads: jest.fn().mockReturnValue([bodyOnlyThread])
+    });
+    global.DriveApp.getFileById = jest.fn().mockReturnValue(mockTempDocFile);
+
+    try {
+      expect(() => importGmailReceipts()).toThrow('PDF変換サーバーエラー');
+      expect(mockTempDocFile.setTrashed).toHaveBeenCalledWith(true);
+      expect(bodyOnlyThread.addLabel).not.toHaveBeenCalled();
+      expect(bodyOnlyThread.removeLabel).not.toHaveBeenCalled();
+    } finally {
+      global.GmailApp.getUserLabelByName = origGetUserLabelByName;
+      global.DriveApp.getFileById = origGetFileById;
+    }
+  });
+
+  test('importGmailReceipts() - フォルダ取得失敗時にUI利用不可（トリガー実行等）でも例外を投げずに終了すること', () => {
+    const origGetFolderById = global.DriveApp.getFolderById;
+    const origGetUi = global.SpreadsheetApp.getUi;
+    global.DriveApp.getFolderById = jest.fn().mockImplementation(() => {
+      throw new Error('Drive temporary failure');
+    });
+    global.SpreadsheetApp.getUi = jest.fn().mockImplementation(() => {
+      throw new Error('Cannot call SpreadsheetApp.getUi() from this context.');
+    });
+
+    try {
+      expect(() => importGmailReceipts()).not.toThrow();
+      expect(global.Logger.log).toHaveBeenCalledWith(expect.stringContaining('フォルダの取得に失敗しました'));
+    } finally {
+      global.DriveApp.getFolderById = origGetFolderById;
+      global.SpreadsheetApp.getUi = origGetUi;
+    }
   });
 
   test('importRenamedReceipts() - 「02.リネーム済み」のファイル名がパースされ、「03.インポート済み」へ移動＆スプレッドシートに行追加されること', () => {

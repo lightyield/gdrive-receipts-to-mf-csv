@@ -13,41 +13,82 @@ const TARGET_LABEL = '自動保存_処理待ち';
 const SUCCESS_LABEL = '自動保存_完了';
 const RECEIPT_SHEET_NAME = '領収書';
 
+// UIが利用可能な場合のみアラートを表示するヘルパー関数（トリガー実行時のエラーを防止）
+function showAlertIfUiAvailable(title, message) {
+  try {
+    if (typeof SpreadsheetApp !== 'undefined' && SpreadsheetApp.getActiveSpreadsheet()) {
+      SpreadsheetApp.getUi().alert(title, message, SpreadsheetApp.getUi().ButtonSet.OK);
+    }
+  } catch (e) {
+    // トリガー実行等でUIがない場合は無視
+  }
+}
+
+// 「01.受付」フォルダのみを取得するヘルパー関数（不要な Drive API 呼び出しを回避）
+function getInboxFolder() {
+  const inboxId = PropertiesService.getScriptProperties().getProperty('INBOX_FOLDER_ID');
+  if (inboxId) {
+    try {
+      return DriveApp.getFolderById(inboxId);
+    } catch (e) {
+      Logger.log('警告: INBOX_FOLDER_ID で指定されたフォルダの取得に失敗しました: ' + e.toString());
+    }
+  }
+
+  if (!FOLDER_ID) {
+    throw new Error('FOLDER_ID または INBOX_FOLDER_ID が設定されていません。');
+  }
+  const parentFolder = DriveApp.getFolderById(FOLDER_ID);
+  const inboxFolders = parentFolder.getFoldersByName('01.受付');
+  return inboxFolders.hasNext() ? inboxFolders.next() : parentFolder.createFolder('01.受付');
+}
+
 // ==========================================
 // 1. Gmailから領収書を取得して「01.受付」に保存
 // ==========================================
 function importGmailReceipts() {
-  let folders;
-  try {
-    folders = getReceiptFolders();
-  } catch (e) {
-    Logger.log('エラー: フォルダの取得に失敗しました。' + e.toString());
-    if (typeof SpreadsheetApp !== 'undefined' && SpreadsheetApp.getActiveSpreadsheet()) {
-      SpreadsheetApp.getUi().alert('エラー', 'フォルダの取得に失敗しました:\n' + e.toString(), SpreadsheetApp.getUi().ButtonSet.OK);
-    }
-    return;
-  }
-  const folder = folders.inboxFolder;
+  const startTime = Date.now();
+  Logger.log('importGmailReceipts: 処理を開始します。');
+
   const targetLabelObj = GmailApp.getUserLabelByName(TARGET_LABEL);
   const successLabelObj = GmailApp.getUserLabelByName(SUCCESS_LABEL);
-  
+
   if (!targetLabelObj || !successLabelObj) {
     Logger.log('エラー: 必要なラベル（' + TARGET_LABEL + ' または ' + SUCCESS_LABEL + '）がGmail側に見つかりません。');
     return;
   }
-  
+
   const threads = targetLabelObj.getThreads(0, 30);
+  Logger.log(`importGmailReceipts: 処理対象スレッド数=${threads.length}`);
+
+  // 対象メールがない場合は Drive API を呼ばずに早期終了する
+  if (threads.length === 0) {
+    const elapsedMs = Date.now() - startTime;
+    Logger.log(`importGmailReceipts: 処理対象メールがないため終了します（${elapsedMs}ms）。`);
+    showAlertIfUiAvailable('Gmail取込完了', '0件のスレッドから 0件 のファイルを「01.受付」フォルダに保存しました。');
+    return;
+  }
+
+  let folder;
+  try {
+    folder = getInboxFolder();
+  } catch (e) {
+    Logger.log('エラー: フォルダの取得に失敗しました。' + e.toString());
+    showAlertIfUiAvailable('エラー', 'フォルダの取得に失敗しました:\n' + e.toString());
+    return;
+  }
+
   let savedFileCount = 0;
-  
+
   for (let i = 0; i < threads.length; i++) {
     const messages = threads[i].getMessages();
-    
+
     for (let j = 0; j < messages.length; j++) {
       const msg = messages[j];
       const date = msg.getDate();
       const attachments = msg.getAttachments();
       const timeStamp = Utilities.formatDate(date, Session.getScriptTimeZone(), 'yyyyMMdd_HHmmss');
-      
+
       if (attachments.length > 0) {
         // 【パターンA】添付ファイル保存
         for (let k = 0; k < attachments.length; k++) {
@@ -55,7 +96,7 @@ function importGmailReceipts() {
           if (file.getSize() < 5120 && file.getContentType().indexOf('image/') !== -1) {
             continue; // 小さい画像（ロゴ等）は無視
           }
-          
+
           const tempName = `${timeStamp}_${file.getName()}`;
           folder.createFile(file.copyBlob()).setName(tempName);
           savedFileCount++;
@@ -64,41 +105,45 @@ function importGmailReceipts() {
         // 【パターンB】本文PDF化
         const body = msg.getBody();
         const tempName = `${timeStamp}.pdf`;
-        
+
         // HTMLボディを一時的にGoogleドキュメントにインポートしてPDF化（文字化け防止とレイアウト維持）
         const htmlBlob = Utilities.newBlob(body, 'text/html', 'temp.html');
-        
+
         // Drive API (v3) を使用して、HTMLをGoogleドキュメント形式に自動変換して作成
         const fileMetadata = {
           name: 'temp_receipt_doc',
           mimeType: 'application/vnd.google-apps.document'
         };
-        const tempDoc = Drive.Files.create(fileMetadata, htmlBlob);
-        const tempDocId = tempDoc.id;
-        
-        // GoogleドキュメントからPDFを取得
-        const pdfBlob = DriveApp.getFileById(tempDocId).getAs('application/pdf').setName(tempName);
-        folder.createFile(pdfBlob);
-        
-        // 一時ファイルの削除
-        DriveApp.getFileById(tempDocId).setTrashed(true);
-        savedFileCount++;
+        let tempDocId = null;
+        try {
+          const tempDoc = Drive.Files.create(fileMetadata, htmlBlob);
+          tempDocId = tempDoc.id;
+
+          // GoogleドキュメントからPDFを取得
+          const pdfBlob = DriveApp.getFileById(tempDocId).getAs('application/pdf').setName(tempName);
+          folder.createFile(pdfBlob);
+          savedFileCount++;
+        } finally {
+          // 一時ファイルの削除（PDF変換や保存に失敗した場合でも残留を防止）
+          if (tempDocId) {
+            try {
+              DriveApp.getFileById(tempDocId).setTrashed(true);
+            } catch (cleanupError) {
+              Logger.log(`警告: 一時ファイル(${tempDocId})のゴミ箱移動に失敗しました: ${cleanupError.toString()}`);
+            }
+          }
+        }
       }
     }
-    
+
     // スレッドのラベル更新
     threads[i].addLabel(successLabelObj);
     threads[i].removeLabel(targetLabelObj);
   }
-  
-  Logger.log(`Gmailから ${savedFileCount} 件のファイルを「01.受付」に保存しました。`);
-  try {
-    if (typeof SpreadsheetApp !== 'undefined' && SpreadsheetApp.getActiveSpreadsheet()) {
-      SpreadsheetApp.getUi().alert('Gmail取込完了', `${threads.length}件のスレッドから ${savedFileCount}件 のファイルを「01.受付」フォルダに保存しました。`, SpreadsheetApp.getUi().ButtonSet.OK);
-    }
-  } catch (e) {
-    // トリガー実行等でUIがない場合は無視
-  }
+
+  const elapsedMs = Date.now() - startTime;
+  Logger.log(`Gmailから ${savedFileCount} 件のファイルを「01.受付」に保存しました（${threads.length}スレッド / ${elapsedMs}ms）。`);
+  showAlertIfUiAvailable('Gmail取込完了', `${threads.length}件のスレッドから ${savedFileCount}件 のファイルを「01.受付」フォルダに保存しました。`);
 }
 
 // ==========================================
