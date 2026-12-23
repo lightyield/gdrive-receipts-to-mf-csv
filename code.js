@@ -817,7 +817,8 @@ function setupCategoryValidation() {
     '車両費',
     '荷造運賃',
     '支払手数料',
-    '租税公課'
+    '租税公課',
+    '一括償却資産'
   ];
   
   // 既存の入力規則をクリア（旧D列の勘定科目プルダウン残り等の解消）
@@ -874,11 +875,17 @@ function setupCategoryValidation() {
     summarySheet.getRange(`C${rowNum}`).setFormula(`=SUMIF('${dataSheetName}'!C2:C, "${cat}", '${dataSheetName}'!E2:E)`).setNumberFormat('#,##0"円"');
   }
   
+  // リスト外の勘定科目（「その他」）の集計行設定（総合計の漏れ防止）
+  const otherRowNum = categories.length + 4;
+  summarySheet.getRange(`A${otherRowNum}`).setValue("その他");
+  summarySheet.getRange(`B${otherRowNum}`).setFormula(`=COUNTIF('${dataSheetName}'!C2:C, "<>")-SUM(B4:B${otherRowNum - 1})`).setNumberFormat('#,##0"件"');
+  summarySheet.getRange(`C${otherRowNum}`).setFormula(`=SUMIF('${dataSheetName}'!C2:C, "<>", '${dataSheetName}'!E2:E)-SUM(C4:C${otherRowNum - 1})`).setNumberFormat('#,##0"円"');
+
   // 総合計
-  const totalRowNum = categories.length + 4;
+  const totalRowNum = otherRowNum + 1;
   summarySheet.getRange(`A${totalRowNum}`).setValue("総合計");
-  summarySheet.getRange(`B${totalRowNum}`).setFormula(`=SUM(B4:B${totalRowNum - 1})`).setNumberFormat('#,##0"件"');
-  summarySheet.getRange(`C${totalRowNum}`).setFormula(`=SUM(C4:C${totalRowNum - 1})`).setNumberFormat('#,##0"円"');
+  summarySheet.getRange(`B${totalRowNum}`).setFormula(`=SUM(B4:B${otherRowNum})`).setNumberFormat('#,##0"件"');
+  summarySheet.getRange(`C${totalRowNum}`).setFormula(`=SUM(C4:C${otherRowNum})`).setNumberFormat('#,##0"円"');
   summarySheet.getRange(`A${totalRowNum}:C${totalRowNum}`).setFontWeight("bold");
   
   // 幅調整

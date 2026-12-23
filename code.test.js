@@ -453,6 +453,41 @@ describe('code.js テストスイート（ワークフロー一本化・4フォ�
     expect(mockRangeSummary.setValue).toHaveBeenCalledWith("勘定科目別集計");
     expect(mockSummarySheet.getRange).toHaveBeenCalledWith("B4");
     expect(mockRangeSummary.setFormula).toHaveBeenCalledWith("=COUNTIF('シート1'!C2:C, \"接待交際費\")");
+    // プルダウンリストに一括償却資産を含む10科目が設定されていること
+    const validationBuilder = global.SpreadsheetApp.newDataValidation.mock.results[0].value;
+    expect(validationBuilder.requireValueInList).toHaveBeenCalledWith([
+      '接待交際費',
+      '備品・消耗品費',
+      '旅費交通費',
+      '通信費',
+      '新聞図書費',
+      '車両費',
+      '荷造運賃',
+      '支払手数料',
+      '租税公課',
+      '一括償却資産'
+    ], true);
+    // 13行目: 一括償却資産
+    expect(mockSummarySheet.getRange).toHaveBeenCalledWith("A13");
+    expect(mockRangeSummary.setValue).toHaveBeenCalledWith("一括償却資産");
+    expect(mockSummarySheet.getRange).toHaveBeenCalledWith("B13");
+    expect(mockRangeSummary.setFormula).toHaveBeenCalledWith("=COUNTIF('シート1'!C2:C, \"一括償却資産\")");
+    expect(mockSummarySheet.getRange).toHaveBeenCalledWith("C13");
+    expect(mockRangeSummary.setFormula).toHaveBeenCalledWith("=SUMIF('シート1'!C2:C, \"一括償却資産\", 'シート1'!E2:E)");
+    // 14行目: その他（リスト外科目）
+    expect(mockSummarySheet.getRange).toHaveBeenCalledWith("A14");
+    expect(mockRangeSummary.setValue).toHaveBeenCalledWith("その他");
+    expect(mockSummarySheet.getRange).toHaveBeenCalledWith("B14");
+    expect(mockRangeSummary.setFormula).toHaveBeenCalledWith("=COUNTIF('シート1'!C2:C, \"<>\")-SUM(B4:B13)");
+    expect(mockSummarySheet.getRange).toHaveBeenCalledWith("C14");
+    expect(mockRangeSummary.setFormula).toHaveBeenCalledWith("=SUMIF('シート1'!C2:C, \"<>\", 'シート1'!E2:E)-SUM(C4:C13)");
+    // 15行目: 総合計（一括償却資産・その他を含む全レコード）
+    expect(mockSummarySheet.getRange).toHaveBeenCalledWith("A15");
+    expect(mockRangeSummary.setValue).toHaveBeenCalledWith("総合計");
+    expect(mockSummarySheet.getRange).toHaveBeenCalledWith("B15");
+    expect(mockRangeSummary.setFormula).toHaveBeenCalledWith("=SUM(B4:B14)");
+    expect(mockSummarySheet.getRange).toHaveBeenCalledWith("C15");
+    expect(mockRangeSummary.setFormula).toHaveBeenCalledWith("=SUM(C4:C14)");
     expect(mockSummarySheet.autoResizeColumn).toHaveBeenCalledWith(1);
   });
 
