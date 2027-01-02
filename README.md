@@ -162,6 +162,7 @@ GASの初期設定（メニューの「スプレッドシート初期設定」�
    ```bash
    npm test
    ```
+   ※ [.github/workflows/test.yml](.github/workflows/test.yml) により、`main` ブランチへの push / Pull Request 作成時（および手動実行 `workflow_dispatch`）に Node.js 24 環境で `npm ci && npm test` が自動実行されます。
 
 5. **GASプロジェクトへのデプロイ**:
    ```bash
